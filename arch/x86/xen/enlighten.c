@@ -11,6 +11,7 @@
  * Jeremy Fitzhardinge <jeremy@xensource.com>, XenSource Inc, 2007
  */
 
+#include <linux/cpu.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/smp.h>
@@ -28,21 +29,18 @@
 #include <linux/highmem.h>
 #include <linux/console.h>
 #include <linux/pci.h>
+#include <linux/gfp.h>
 
+#include <xen/xen.h>
 #include <xen/interface/xen.h>
 #include <xen/interface/version.h>
 #include <xen/interface/physdev.h>
 #include <xen/interface/vcpu.h>
 #include <xen/interface/memory.h>
-#include <xen/interface/hvm/hvm_op.h>
-#include <xen/interface/hvm/params.h>
-#include <xen/interface/platform_pci.h>
 #include <xen/features.h>
 #include <xen/page.h>
 #include <xen/hvm.h>
-#include <xen/events.h>
 #include <xen/hvc-console.h>
-#include <xen/xen.h>
 
 #include <asm/paravirt.h>
 #include <asm/apic.h>
@@ -61,6 +59,7 @@
 #include <asm/tlbflush.h>
 #include <asm/reboot.h>
 #include <asm/stackprotector.h>
+#include <asm/hypervisor.h>
 
 #include "xen-ops.h"
 #include "mmu.h"
@@ -81,8 +80,8 @@ struct shared_info xen_dummy_shared_info;
 
 void *xen_initial_gdt;
 
-int xen_have_vector_callback;
-static int unplug;
+__read_mostly int xen_have_vector_callback;
+EXPORT_SYMBOL_GPL(xen_have_vector_callback);
 
 /*
  * Point at some empty memory to start with. We map the real shared_info
@@ -185,6 +184,7 @@ static void __init xen_banner(void)
 
 static __read_mostly unsigned int cpuid_leaf1_edx_mask = ~0;
 static __read_mostly unsigned int cpuid_leaf1_ecx_mask = ~0;
+static __read_mostly unsigned int cpuid_leaf81_edx_mask = ~0;
 
 static void xen_cpuid(unsigned int *ax, unsigned int *bx,
 		      unsigned int *cx, unsigned int *dx)
@@ -198,7 +198,7 @@ static void xen_cpuid(unsigned int *ax, unsigned int *bx,
 	 * unsupported kernel subsystems as possible.
 	 */
 	switch (*ax) {
-	case 1:
+	case 0x1:
 		maskecx = cpuid_leaf1_ecx_mask;
 		maskedx = cpuid_leaf1_edx_mask;
 		break;
@@ -206,6 +206,10 @@ static void xen_cpuid(unsigned int *ax, unsigned int *bx,
 	case 0xb:
 		/* Suppress extended topology stuff */
 		maskebx = 0;
+		break;
+
+	case 0x80000001:
+		maskedx = cpuid_leaf81_edx_mask;
 		break;
 	}
 
@@ -226,13 +230,15 @@ static __init void xen_init_cpuid_mask(void)
 	unsigned int ax, bx, cx, dx;
 
 	cpuid_leaf1_edx_mask =
-		~((1 << X86_FEATURE_MCE)  |  /* disable MCE */
-		  (1 << X86_FEATURE_MCA)  |  /* disable MCA */
-		  (1 << X86_FEATURE_ACC));   /* thermal monitoring */
+		~(1 << X86_FEATURE_ACC);   /* thermal monitoring */
+
+	cpuid_leaf81_edx_mask = ~(1 << (X86_FEATURE_GBPAGES % 32));
 
 	if (!xen_initial_domain())
 		cpuid_leaf1_edx_mask &=
-			~((1 << X86_FEATURE_APIC) |  /* disable local APIC */
+			~((1 << X86_FEATURE_MCE)  |  /* disable MCE */
+			  (1 << X86_FEATURE_MCA)  |  /* disable MCA */
+			  (1 << X86_FEATURE_APIC) |  /* disable local APIC */
 			  (1 << X86_FEATURE_ACPI));  /* disable ACPI */
 
 	ax = 1;
@@ -1058,6 +1064,26 @@ static void xen_crash_shutdown(struct pt_regs *regs)
 	xen_reboot(SHUTDOWN_crash);
 }
 
+static int
+xen_panic_event(struct notifier_block *this, unsigned long event, void *ptr)
+{
+	struct sched_shutdown r = { .reason = SHUTDOWN_crash};
+
+	if (HYPERVISOR_sched_op(SCHEDOP_shutdown, &r))
+		BUG();
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block xen_panic_block = {
+	.notifier_call= xen_panic_event,
+};
+
+int xen_panic_handler_init(void)
+{
+	atomic_notifier_chain_register(&panic_notifier_list, &xen_panic_block);
+	return 0;
+}
+
 static const struct machine_ops __initdata xen_machine_ops = {
 	.restart = xen_restart,
 	.halt = xen_machine_halt,
@@ -1221,6 +1247,7 @@ asmlinkage void __init xen_start_kernel(void)
 		/* Make sure ACS will be enabled */
 		pci_request_acs();
 	}
+		
 
 	xen_raw_console_write("about to get started...\n");
 
@@ -1241,9 +1268,9 @@ static uint32_t xen_cpuid_base(void)
 
 	for (base = 0x40000000; base < 0x40010000; base += 0x100) {
 		cpuid(base, &eax, &ebx, &ecx, &edx);
-		*(uint32_t*)(signature + 0) = ebx;
-		*(uint32_t*)(signature + 4) = ecx;
-		*(uint32_t*)(signature + 8) = edx;
+		*(uint32_t *)(signature + 0) = ebx;
+		*(uint32_t *)(signature + 4) = ecx;
+		*(uint32_t *)(signature + 8) = edx;
 		signature[12] = 0;
 
 		if (!strcmp("XenVMMXenVMM", signature) && ((eax - base) >= 2))
@@ -1271,7 +1298,7 @@ static int init_hvm_pv_info(int *major, int *minor)
 	cpuid(base + 2, &pages, &msr, &ecx, &edx);
 
 	pfn = __pa(hypercall_page);
-	wrmsr_safe(msr, (u32)pfn, (u32)(pfn >>32));
+	wrmsr_safe(msr, (u32)pfn, (u32)(pfn >> 32));
 
 	xen_setup_features();
 
@@ -1283,12 +1310,14 @@ static int init_hvm_pv_info(int *major, int *minor)
 	return 0;
 }
 
-static void __init init_shared_info(void)
+void xen_hvm_init_shared_info(void)
 {
+	int cpu;
 	struct xen_add_to_physmap xatp;
-	struct shared_info *shared_info_page;
+	static struct shared_info *shared_info_page = 0;
 
-	shared_info_page = (struct shared_info *) alloc_bootmem_pages(PAGE_SIZE);
+	if (!shared_info_page)
+		shared_info_page = (struct shared_info *) alloc_bootmem_pages(PAGE_SIZE);
 	xatp.domid = DOMID_SELF;
 	xatp.idx = 0;
 	xatp.space = XENMAPSPACE_shared_info;
@@ -1298,31 +1327,41 @@ static void __init init_shared_info(void)
 
 	HYPERVISOR_shared_info = (struct shared_info *)shared_info_page;
 
-	/* Don't do the full vcpu_info placement stuff until we have a
-	   possible map and a non-dummy shared_info. */
-	per_cpu(xen_vcpu, 0) = &HYPERVISOR_shared_info->vcpu_info[0];
+	/* xen_vcpu is a pointer to the vcpu_info struct in the shared_info
+	 * page, we use it in the event channel upcall and in some pvclock
+	 * related functions. We don't need the vcpu_info placement
+	 * optimizations because we don't use any pv_mmu or pv_irq op on
+	 * HVM.
+	 * When xen_hvm_init_shared_info is run at boot time only vcpu 0 is
+	 * online but xen_hvm_init_shared_info is run at resume time too and
+	 * in that case multiple vcpus might be online. */
+	for_each_online_cpu(cpu) {
+		per_cpu(xen_vcpu, cpu) = &HYPERVISOR_shared_info->vcpu_info[cpu];
+	}
 }
 
-int xen_set_callback_via(uint64_t via)
+static int __cpuinit xen_hvm_cpu_notify(struct notifier_block *self,
+				    unsigned long action, void *hcpu)
 {
-	struct xen_hvm_param a;
-
-	a.domid = DOMID_SELF;
-	a.index = HVM_PARAM_CALLBACK_IRQ;
-	a.value = via;
-	return HYPERVISOR_hvm_op(HVMOP_set_param, &a);
+	int cpu = (long)hcpu;
+	switch (action) {
+	case CPU_UP_PREPARE:
+		per_cpu(xen_vcpu, cpu) = &HYPERVISOR_shared_info->vcpu_info[cpu];
+		break;
+	default:
+		break;
+	}
+	return NOTIFY_OK;
 }
 
-void do_hvm_pv_evtchn_intr(void)
-{
-	xen_hvm_evtchn_do_upcall(get_irq_regs());
-}
+static struct notifier_block __cpuinitdata xen_hvm_cpu_notifier = {
+	.notifier_call	= xen_hvm_cpu_notify,
+};
 
-void __init xen_guest_init(void)
+void __init xen_hvm_guest_init(void)
 {
 	int r;
 	int major, minor;
-	uint64_t callback_via;
 
 	if (xen_pv_domain())
 		return;
@@ -1331,46 +1370,14 @@ void __init xen_guest_init(void)
 	if (r < 0)
 		return;
 
-	init_shared_info();
+	xen_hvm_init_shared_info();
 
-	if (xen_feature(XENFEAT_hvm_callback_vector)) {
-		callback_via = HVM_CALLBACK_VECTOR(X86_PLATFORM_IPI_VECTOR);
-		xen_set_callback_via(callback_via);
-		x86_platform_ipi_callback = do_hvm_pv_evtchn_intr;
+	xen_panic_handler_init();
+
+	if (xen_feature(XENFEAT_hvm_callback_vector))
 		xen_have_vector_callback = 1;
-	}
-
-	if (unplug) {
-		/* unplug emulated devices */
-		outw(UNPLUG_ALL, XEN_IOPORT_UNPLUG);
-	}
-
+	register_cpu_notifier(&xen_hvm_cpu_notifier);
+	xen_unplug_emulated_devices();
 	have_vcpu_info_placement = 0;
 	x86_init.irqs.intr_init = xen_init_IRQ;
-	machine_ops = xen_machine_ops;
 }
-
-static int __init parse_unplug(char *arg)
-{
-	char *p, *q;
-
-	for (p = arg; p; p = q) {
-		q = strchr(arg, ',');
-		if (q)
-			*q++ = '\0';
-		if (!strcmp(p, "all"))
-			unplug |= UNPLUG_ALL;
-		else if (!strcmp(p, "ide-disks"))
-			unplug |= UNPLUG_ALL_IDE_DISKS;
-		else if (!strcmp(p, "aux-ide-disks"))
-			unplug |= UNPLUG_AUX_IDE_DISKS;
-		else if (!strcmp(p, "nics"))
-			unplug |= UNPLUG_ALL_NICS;
-		else
-			printk(KERN_WARNING "unrecognised option '%s' "
-				"in module parameter 'dev_unplug'\n", p);
-	}
-	return 0;
-}
-
-early_param("xen_unplug", parse_unplug);

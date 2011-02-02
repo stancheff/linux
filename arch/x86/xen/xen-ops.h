@@ -38,6 +38,10 @@ void xen_enable_sysenter(void);
 void xen_enable_syscall(void);
 void xen_vcpu_restore(void);
 
+void xen_callback_vector(void);
+void xen_hvm_init_shared_info(void);
+void __init xen_unplug_emulated_devices(void);
+
 void __init xen_build_dynamic_phys_to_machine(void);
 
 void xen_init_irq_ops(void);
@@ -100,5 +104,7 @@ void xen_sysexit(void);
 void xen_sysret32(void);
 void xen_sysret64(void);
 void xen_adjust_exception_frame(void);
+
+extern int xen_panic_handler_init(void);
 
 #endif /* XEN_OPS_H */

@@ -952,7 +952,7 @@ unsigned long mem_cgroup_isolate_pages(unsigned long nr_to_scan,
 		case 0:
 			list_move(&page->lru, dst);
 			mem_cgroup_del_lru(page);
-			nr_taken++;
+			nr_taken += hpage_nr_pages(page);
 			break;
 		case -EBUSY:
 			/* we don't affect global LRU but rotate in our LRU */
@@ -980,6 +980,15 @@ static bool mem_cgroup_check_under_limit(struct mem_cgroup *mem)
 		if (res_counter_check_under_limit(&mem->res))
 			return true;
 	return false;
+}
+
+static bool mem_cgroup_check_room(struct mem_cgroup *mem, unsigned long room)
+{
+	if (!res_counter_check_room(&mem->res, room))
+		return false;
+	if (!do_swap_account)
+		return true;
+	return res_counter_check_room(&mem->memsw, room);
 }
 
 static unsigned int get_swappiness(struct mem_cgroup *memcg)
@@ -1339,24 +1348,21 @@ static int __mem_cgroup_try_charge(struct mm_struct *mm,
 		if (!(gfp_mask & __GFP_WAIT))
 			goto nomem;
 
-		ret = mem_cgroup_hierarchical_reclaim(mem_over_limit, NULL,
+		mem_cgroup_hierarchical_reclaim(mem_over_limit, NULL,
 						gfp_mask, flags);
-		if (ret)
-			continue;
 
-		/*
-		 * try_to_free_mem_cgroup_pages() might not give us a full
-		 * picture of reclaim. Some pages are reclaimed and might be
-		 * moved to swap cache or just unmapped from the cgroup.
-		 * Check the limit again to see if the reclaim reduced the
-		 * current usage of the cgroup before giving up
-		 *
-		 */
-		if (mem_cgroup_check_under_limit(mem_over_limit))
+		if (mem_cgroup_check_room(mem_over_limit, page_size))
 			continue;
 
 		if (!nr_retries--) {
-			if (oom) {
+			/*
+			 * Never OOM on a huge page from here.  Just
+			 * signal failure and let the fault handler
+			 * fall back to regular pages.  This allows
+			 * maxing out the group limits and prevents
+			 * premature OOM kills.
+			 */
+			if (oom && page_size == PAGE_SIZE) {
 				mutex_lock(&memcg_tasklist);
 				mem_cgroup_out_of_memory(mem_over_limit, gfp_mask);
 				mutex_unlock(&memcg_tasklist);

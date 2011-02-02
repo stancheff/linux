@@ -29,6 +29,7 @@
 #include <asm/amd_iommu.h>
 #include <asm/iommu.h>
 #include <asm/gart.h>
+#include <asm/dma.h>
 
 /*
  * definitions for the ACPI scanning code
@@ -133,6 +134,11 @@ bool amd_iommu_isolate = false;
 bool amd_iommu_isolate = true;		/* if true, device isolation is
 					   enabled */
 #endif
+
+static bool amd_iommu_force_nopt;       /* force isolation (no-pt) mode
+					   of iommu */
+
+static bool amd_iommu_enable;		/* enable AMD iommu */
 
 bool amd_iommu_unmap_flush;		/* if true, flush on every unmap */
 
@@ -1382,8 +1388,10 @@ void __init amd_iommu_detect(void)
 	if (swiotlb || no_iommu || (iommu_detected && !gart_iommu_aperture))
 		return;
 
-	if (iommu_pass_through)
-		swiotlb_force = 1;
+	if (!amd_iommu_enable) {
+		printk(KERN_INFO "AMD-Vi disabled by default: pass amd_iommu=on to enable\n");
+		return;
+	}
 
 	if (acpi_table_parse("IVRS", early_amd_iommu_detect) == 0) {
 		iommu_detected = 1;
@@ -1396,6 +1404,17 @@ void __init amd_iommu_detect(void)
 #endif
 		/* Make sure ACS will be enabled */
 		pci_request_acs();
+	
+		/*
+		 * The AMD IOMMU driver forces the passthrough mode by default
+		 * for performance reasons. Since we need a way to switch back
+		 * to the isolation mode we reuse amd_iommu={isolate|share} for
+		 * that.
+		 */
+		iommu_pass_through = amd_iommu_force_nopt ? 0 : 1;
+	
+		if (iommu_pass_through && max_pfn > MAX_DMA32_PFN)
+			swiotlb = 1;
 	}
 }
 
@@ -1416,12 +1435,18 @@ static int __init parse_amd_iommu_dump(char *str)
 static int __init parse_amd_iommu_options(char *str)
 {
 	for (; *str; ++str) {
-		if (strncmp(str, "isolate", 7) == 0)
+		if (strncmp(str, "isolate", 7) == 0) {
 			amd_iommu_isolate = true;
-		if (strncmp(str, "share", 5) == 0)
+			amd_iommu_force_nopt = true;
+		}
+		if (strncmp(str, "share", 5) == 0) {
 			amd_iommu_isolate = false;
+			amd_iommu_force_nopt = true;
+		}
 		if (strncmp(str, "fullflush", 9) == 0)
 			amd_iommu_unmap_flush = true;
+		if (strncmp(str, "on", 2) == 0)
+			amd_iommu_enable = true;
 	}
 
 	return 1;
