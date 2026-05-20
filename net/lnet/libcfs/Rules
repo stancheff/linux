@@ -1,0 +1,18 @@
+ccflags-y += $(EXTRA_PRE_CFLAGS)
+#ccflags-y += -include $(srctree)/include/lustre/undef.h
+ccflags-y += -include $(srctree)/include/lustre/config.h
+ccflags-y += -I$(srctree)/include/libcfs/
+ccflags-y += -I$(srctree)/include/libcfs/libcfs/
+ccflags-y += -I$(srctree)/include/libcfs/uapi/
+ccflags-y += -I$(srctree)/include/lustre/
+ccflags-y += -I$(srctree)/include/lustre/lustre/
+ccflags-y += -I$(srctree)/include/lustre/uapi/
+ccflags-y += -I$(srctree)/include/lnet/
+ccflags-y += -I$(srctree)/include/lnet/lnet/
+ccflags-y += -I$(srctree)/include/lnet/uapi/
+ccflags-y += -I$(srctree)/include/lustre_compat/
+ccflags-y += -Wno-format-truncation
+ccflags-y += -g -O2 -Wall -Wno-error
+ccflags-y += $(EXTRA_POST_CFLAGS)
+
+obj-$(CONFIG_LIBCFS) += $(patsubst %,%.o,$(MODULES))
