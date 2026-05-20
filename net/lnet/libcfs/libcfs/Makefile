@@ -4,10 +4,11 @@
 # This file is part of Lustre, http://www.lustre.org/
 #
 
-obj-$(CONFIG_LIBCFS) += libcfs.o
+obj-$(CONFIG_LIBCFS) += core.o
 
 # Debug objects
-libcfs-y := debug.o fail.o module.o tracefile.o
+obj-$(CONFIG_LIBCFS) += debug.o fail.o module.o tracefile.o
+
 
 ifdef CONFIG_GCOV_PROFILE_LUSTRE
 GCOV_PROFILE := y

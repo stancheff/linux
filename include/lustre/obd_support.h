@@ -940,16 +940,10 @@ do {									\
 	}								\
 } while (0)
 
-#define OBD_FREE_LARGE_ATOMIC(ptr, size)			\
-do {									      \
-	if (is_vmalloc_addr(ptr)) {					      \
-		OBD_FREE_PRE(ptr, size, "vfreed");			      \
-		vfree_atomic(ptr);				      \
-		POISON_PTR(ptr);					      \
-	} else {							      \
-		OBD_FREE(ptr, size);					      \
-	}                                                                     \
-} while (0)
+void obd_free_large_atomic(void *ptr, size_t size);
+
+#define OBD_FREE_LARGE_ATOMIC(ptr, size)	\
+	obd_free_large_atomic((ptr), (size))
 
 #define OBD_FREE_LARGE(ptr, size)				\
 do {								\

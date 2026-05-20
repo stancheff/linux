@@ -321,7 +321,7 @@ int gss_cli_ctx_fini_common(struct ptlrpc_sec *sec,
 void gss_cli_ctx_flags2str(unsigned long flags, char *buf, int bufsize);
 
 /* gss_keyring.c */
-#ifndef HAVE_GSS_KEYRING
+#ifndef CONFIG_LUSTRE_FS_GSS_KEYRING
 static inline int  __init gss_init_keyring(void) { return 0; }
 static inline void __exit gss_exit_keyring(void) { return; }
 #else

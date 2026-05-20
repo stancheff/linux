@@ -73,6 +73,41 @@
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 
+
+/* virtual processing unit */
+struct cfs_cpu_partition {
+	/* CPUs mask for this partition */
+	cpumask_var_t			cpt_cpumask;
+	/* nodes mask for this partition */
+	nodemask_t			*cpt_nodemask;
+	/* NUMA distance between CPTs */
+	unsigned int			*cpt_distance;
+	/* spread rotor for NUMA allocator */
+	unsigned int			cpt_spread_rotor;
+	/* NUMA node if cpt_nodemask is empty */
+	int				cpt_node;
+};
+
+/** descriptor for CPU partitions */
+struct cfs_cpt_table {
+	/* spread rotor for NUMA allocator */
+	unsigned int			ctb_spread_rotor;
+	/* maximum NUMA distance between all nodes in table */
+	unsigned int			ctb_distance;
+	/* # of CPU partitions */
+	int				ctb_nparts;
+	/* partitions tables */
+	struct cfs_cpu_partition	*ctb_parts;
+	/* shadow HW CPU to CPU partition ID */
+	int				*ctb_cpu2cpt;
+	/* all cpus in this partition table */
+	cpumask_var_t			ctb_cpumask;
+	/* shadow HW node to CPU partition ID */
+	int				*ctb_node2cpt;
+	/* all nodes in this partition table */
+	nodemask_t			*ctb_nodemask;
+};
+
 /* any CPU partition */
 #define CFS_CPT_ANY		(-1)
 
@@ -318,35 +353,9 @@ static inline void cfs_cpu_fini(void)
 extern int cpu_npartitions;
 extern char *cpu_pattern;
 
-static inline
 struct workqueue_struct *cfs_cpt_bind_workqueue(const char *wq_name,
 						struct cfs_cpt_table *tbl,
-						int flags, int cpt, int nthrs)
-{
-	cpumask_var_t *mask = cfs_cpt_cpumask(tbl, cpt);
-	struct workqueue_attrs *attrs;
-	struct workqueue_struct *wq;
-
-	attrs = alloc_workqueue_attrs();
-	if (!attrs)
-		return ERR_PTR(-ENOMEM);
-
-	wq = alloc_workqueue("%s", WQ_UNBOUND | flags, nthrs, wq_name);
-	if (!wq) {
-		free_workqueue_attrs(attrs);
-		return ERR_PTR(-ENOMEM);
-	}
-
-	if (mask) {
-		cpumask_copy(attrs->cpumask, *mask);
-		cpus_read_lock();
-		apply_workqueue_attrs(wq, attrs);
-		cpus_read_unlock();
-	}
-	free_workqueue_attrs(attrs);
-
-	return wq;
-}
+						int flags, int cpt, int nthrs);
 
 /* allocate per-cpu-partition data, returned value is an array of pointers,
  * variable can be indexed by CPU ID.

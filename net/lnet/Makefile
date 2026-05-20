@@ -6,6 +6,6 @@
 
 obj-$(CONFIG_LNET) += lnet/
 obj-$(CONFIG_LNET) += klnds/
-obj-$(CONFIG_LNET) += selftest/
+obj-$(CONFIG_LNET_SELFTEST) += selftest/
 include $(srctree)/net/lnet/Rules
 obj-$(CONFIG_LIBCFS) += libcfs/

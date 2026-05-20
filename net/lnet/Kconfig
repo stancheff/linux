@@ -23,6 +23,20 @@ config LNET
 
 if LNET
 
+config LNET_SELFTEST
+	tristate "LNet selftest"
+	help
+	  LNet is the Lustre networking subsystem. It provides a reliable,
+	  high-performance messaging layer that supports multiple underlying
+	  network transports (InfiniBand, TCP, etc.).
+
+	  LNet selftest is optional testing support for LNet
+
+	  To compile as modules, choose M here.
+
+	  If unsure, say N.
+
+
 config LNET_O2IBLND
 	bool "LNet InfiniBand (o2iblnd) driver"
 	depends on INFINIBAND
