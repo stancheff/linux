@@ -204,17 +204,8 @@ do {									    \
 #define LIBCFS_CPT_ALLOC(ptr, cptab, cpt, size)				    \
 	LIBCFS_CPT_ALLOC_GFP(ptr, (cptab), (cpt), (size), GFP_NOFS)
 
-#define LIBCFS_FREE(ptr, size)						\
-do {									\
-	size_t s = (size);						\
-	if (likely(ptr)) {						\
-		LIBCFS_FREE_PRE(ptr, (size), "kfreed");			\
-		if (unlikely(s > LIBCFS_VMALLOC_SIZE))			\
-			vfree_atomic(ptr);			\
-		else							\
-			kfree(ptr);					\
-	}								\
-} while (0)
+void libcfs_free(void *, size_t size);
+#define LIBCFS_FREE(ptr, size)	libcfs_free((ptr), (size))
 
 /******************************************************************************/
 

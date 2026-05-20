@@ -83,9 +83,6 @@ EXPORT_SYMBOL(at_early_margin);
 int at_extra = 30;
 EXPORT_SYMBOL(at_extra);
 
-struct percpu_counter obd_memory;
-EXPORT_SYMBOL(obd_memory);
-
 static int obdclass_oom_handler(struct notifier_block *self,
 				unsigned long notused, void *nfreed)
 {
